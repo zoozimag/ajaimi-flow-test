@@ -200,6 +200,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .tabs button[aria-selected="true"]::after{content:"";position:absolute;inset:auto 10px -11px;height:3px;border-radius:3px;background:var(--sun)}
 .badge{display:inline-block;min-width:1.4rem;padding:0 6px;margin-inline-start:5px;border-radius:99px;background:var(--sun-soft);color:var(--seed);font-size:.72rem;font-weight:700;text-align:center}
 .btn.cloud.good{color:var(--ok)} .btn.cloud.bad{color:var(--bad);border-color:var(--bad)}
+.envbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;background:repeating-linear-gradient(135deg,var(--warn-bg) 0 14px,var(--surface) 14px 28px);border:2px dashed var(--warn);color:var(--ink);border-radius:var(--r-s);padding:8px 14px;margin-bottom:14px;font-size:.875rem}
 .cloud-block{position:fixed;inset:0;z-index:999;background:var(--bg);display:grid;place-items:center;padding:20px}
 .ctrls{display:flex;gap:6px;align-items:center}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r-b);overflow:hidden;background:var(--surface)}
@@ -812,6 +813,7 @@ tr.pay-off td{opacity:.55}
     </div>
   </header>
   <div class="wrap">
+    <div id="envBar"></div>
     <section id="newPanel" class="panel accent" hidden></section>
     <main id="view"></main>
   </div>
@@ -922,7 +924,13 @@ const EMP_FIELDS = [
 
 const LIMITS = { page: 100, empPage: 100, archivePage: 100 };
 const APP_ID = "Ajaimi Holding Flow";   // stamped in backups; restore refuses anything else
-const KEYS = { prefs: "ajaimi.prefs", legacyLocal: "ajaimi.v1" };
+/** Test copy: the same file served from a /dev/ folder (or opened from a computer). It is on the same web address as the
+    working copy, so everything kept in the browser gets its own name (NS) — the two never see each other's data.
+    Do not remove: without it, a change tried in /dev/ would edit the real data. */
+const ENV_TEST = /\/dev(\/|$)/i.test(location.pathname) || location.protocol === "file:" || /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const NS = ENV_TEST ? "-dev" : "";
+const LIVE_CLOUD = "60dfc9aa11232087040adc6fe41861a94a65f3e9dc749aa8d425d76a7fe6d11d";   // SHA-256 of the real project's host: the test copy refuses to link to it
+const KEYS = { prefs: "ajaimi.prefs" + NS, legacyLocal: "ajaimi.v1" + NS };
 const BACKUP_DAYS = 7;   // nag about backups after this many days
 const TRASH_DAYS = 30;   // deleted requests stay restorable this long
 /** Where a task lives / came from. */
@@ -1076,11 +1084,11 @@ function normTasks(tasks) {
 const Store = {
   idb: null,
   dirty: false,
-  channel: "BroadcastChannel" in window ? new BroadcastChannel("ajaimi-flow") : null,
+  channel: "BroadcastChannel" in window ? new BroadcastChannel("ajaimi-flow" + NS) : null,
   async open() {
     try {
       this.idb = await new Promise((res, rej) => {
-        const r = indexedDB.open("ajaimi-flow", 1);
+        const r = indexedDB.open("ajaimi-flow" + NS, 1);
         r.onupgradeneeded = () => r.result.createObjectStore("kv");
         r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
       });
@@ -1125,7 +1133,7 @@ const Store = {
   /** Single values outside the data (e.g. the linked file handle). */
   kvGet(k) { return new Promise(res => { const q = this.idb.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); },
   kvPut(k, v) { return new Promise(res => { const tx = this.idb.transaction("kv", "readwrite"); tx.objectStore("kv").put(v, k); tx.oncomplete = tx.onerror = () => res(); }); },
-  backup() { return { app: APP_ID, version: 3, saved: nowIso(), tasks: D.tasks, emps: D.emps, config: D.config, absences: D.absences, perms: D.perms, payruns: D.payruns, bio: D.bio }; },
+  backup() { return { app: APP_ID, ...(ENV_TEST ? { env: "test" } : {}), version: 3, saved: nowIso(), tasks: D.tasks, emps: D.emps, config: D.config, absences: D.absences, perms: D.perms, payruns: D.payruns, bio: D.bio }; },
   restore(v) {
     D.tasks = normTasks(v.tasks || {}); D.emps = v.emps || {}; D.absences = v.absences || {}; D.perms = v.perms || {}; D.payruns = v.payruns || {}; D.bio = v.bio || {};
     D.config = normConfig(v.config || (v.types ? { types: v.types, steps: v.steps } : null));
@@ -3279,7 +3287,7 @@ function upsertEmployee(e) {
   if (JSON.stringify(prev) !== JSON.stringify(merged)) saveEmployees([{ ...merged, updated: nowIso() }]);
 }
 function backup() {
-  saveFile(`العجيمي-نسخة-${today()}.json`, new Blob([JSON.stringify(Store.backup())], { type: "application/json" }));
+  saveFile(`${ENV_TEST ? "تجربة-" : ""}العجيمي-نسخة-${today()}.json`, new Blob([JSON.stringify(Store.backup())], { type: "application/json" }));
   D.meta.lastBackup = nowIso(); Store.save(); render(true);
 }
 
@@ -3998,6 +4006,7 @@ document.addEventListener("change", e => {
     r.onload = () => {
       try {
         const v = JSON.parse(r.result); if (!v || typeof v.tasks !== "object" || v.app !== APP_ID) throw 0;   // never take a ZHR Flow backup
+        if (v.env === "test" && !ENV_TEST) { toast("هذي نسخة من بيئة التجربة — ما تنحط على البيانات الحقيقية"); return; }
         Store.restore(v); S.ui.expanded = S.ui.emp = null; render(true);
         toast(`رجعت البيانات: ${Object.keys(D.tasks).length} مهمة و${Object.keys(D.emps).length} موظف`);
       } catch (_) { toast("الملف مو نسخة احتياطية من نظام العجيمي"); }
@@ -5354,7 +5363,7 @@ const Reminder = {
     const items = Reminder.items();
     document.title = (items.length ? `(${items.length}) ` : "") + "العجيمي الصناعية — متابعة مهام الأقسام";
     if (!items.length || !("Notification" in window) || Notification.permission !== "granted") return;
-    const key = "ajaimi.notified";
+    const key = "ajaimi.notified" + NS;
     try { if (localStorage.getItem(key) === today()) return; localStorage.setItem(key, today()); } catch (e) {}
     try { new Notification("العجيمي الصناعية — تذكير", { body: items.slice(0, 4).join("\n") + (items.length > 4 ? `\n+${items.length - 4} غيرها` : "") }); } catch (e) {}
   },
@@ -5380,7 +5389,7 @@ const FileLink = {
   },
   async link() {
     try {
-      this.handle = await showSaveFilePicker({ suggestedName: "العجيمي-بيانات.json", types: [{ description: "بيانات العجيمي الصناعية", accept: { "application/json": [".json"] } }] });
+      this.handle = await showSaveFilePicker({ suggestedName: (ENV_TEST ? "تجربة-" : "") + "العجيمي-بيانات.json", types: [{ description: "بيانات العجيمي الصناعية", accept: { "application/json": [".json"] } }] });
     } catch (e) { return; }   // picker closed
     await Store.kvPut("fileHandle", this.handle);
     this.ok = true; await this.write(); toast("انربط ملف الحفظ — أي تعديل ينحفظ فيه تلقائياً"); render(true);
@@ -5405,7 +5414,7 @@ const FileLink = {
   async restore() {
     try {
       const v = JSON.parse(await (await this.handle.getFile()).text());
-      if (!v || typeof v.tasks !== "object" || v.app !== APP_ID) throw 0;   // never take a ZHR Flow file
+      if (!v || typeof v.tasks !== "object" || v.app !== APP_ID || (v.env === "test" && !ENV_TEST)) throw 0;   // never take a ZHR Flow or a test file
       Store.restore(v); S.ui.expanded = S.ui.emp = null; render(true);
       toast(`رجعت البيانات من الملف: ${Object.keys(D.tasks).length} مهمة`);
     } catch (e) { toast("ما قدرت أقرأ ملف البيانات"); }
@@ -5710,6 +5719,10 @@ const Sync = {
   /* ----- connecting ----- */
   async connect(f) {
     let url; try { url = new URL(/^https?:/i.test(f.url) ? f.url : "https://" + f.url); } catch (e) { return "رابط المشروع غلط"; }
+    if (ENV_TEST) {
+      const h = globalThis.crypto?.subtle ? [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.hostname.toLowerCase())))].map(b => b.toString(16).padStart(2, "0")).join("") : LIVE_CLOUD;
+      if (h === LIVE_CLOUD) return "هذا مشروع البيانات الحقيقية — بيئة التجربة ما ترتبط فيه. استخدمي مشروع Supabase ثاني للتجربة";
+    }
     if (url.protocol !== "https:" && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) return "الرابط لازم يبدأ بـ https";
     let role = ""; try { role = JSON.parse(atob(f.key.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).role; } catch (e) {}
     if (/^sb_secret_/.test(f.key) || role === "service_role") return "هذا مفتاح سري ولا ينحط هنا أبداً — استخدمي Publishable key";
@@ -5736,7 +5749,7 @@ const Sync = {
   claim(steal) {
     if (!navigator.locks) { this.run(); return; }
     if (this.release) { this.run(); return; }
-    navigator.locks.request("ajaimi-flow-sync", steal ? { steal: true } : { ifAvailable: true }, lock => {
+    navigator.locks.request("ajaimi-flow-sync" + NS, steal ? { steal: true } : { ifAvailable: true }, lock => {
       if (!lock) { this.block(); return; }
       this.run();
       return new Promise(res => (this.release = res));
@@ -5756,7 +5769,7 @@ const Sync = {
     setInterval(() => { if (!document.hidden) this.run(); }, this.EVERY);
     if (!this.on) return;
     this.status = "busy"; this.chip();
-    let steal = false; try { steal = sessionStorage.getItem("ajaimi.here") === "1"; sessionStorage.removeItem("ajaimi.here"); } catch (e) {}
+    let steal = false; try { steal = sessionStorage.getItem("ajaimi.here" + NS) === "1"; sessionStorage.removeItem("ajaimi.here" + NS); } catch (e) {}
     this.claim(steal);
   },
 };
@@ -5793,7 +5806,26 @@ Object.assign(A, {
   cloudNow() { Sync.run(); },
   async cloudOff() { if (!armed("cloudOff")) return; await Sync.disconnect(); toast("انفصلت المزامنة — بياناتك باقية هنا"); render(true); },
   cloudOpen() { A.tab({ dataset: { v: "settings" } }); $("cloudPanel")?.scrollIntoView({ block: "center" }); },
-  cloudHere() { try { sessionStorage.setItem("ajaimi.here", "1"); } catch (e) {} location.reload(); },
+  cloudHere() { try { sessionStorage.setItem("ajaimi.here" + NS, "1"); } catch (e) {} location.reload(); },
+});
+
+/* ---------- test copy (see ENV_TEST) ---------- */
+const TestEnv = {
+  start() {
+    document.title = "🧪 تجربة — " + document.title;
+    if (!D.meta.seeded && !Object.keys(D.tasks).length && !Object.keys(D.emps).length) { Demo.load(); D.meta.seeded = nowIso(); Store.save(); }
+    this.bar();
+  },
+  bar() { $("envBar").innerHTML = `<div class="envbar"><span>🧪 <b>بيئة تجربة</b> — بياناتها وهمية ومنفصلة عن النظام الفعلي. لا تحطين فيها بيانات حقيقية.</span><button class="btn sm" id="envReset" data-a="envReset">↺ بيانات تجريبية من جديد</button></div>`; },
+};
+Object.assign(A, {
+  envReset(b) {
+    if (!ENV_TEST) return;
+    if (Sync.on) { toast("افصلي المزامنة أول"); return; }
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "يمسح بيانات التجربة — اضغطي للتأكيد"; setTimeout(() => TestEnv.bar(), 5000); return; }
+    Store.restore({ tasks: {} }); TypePresets.apply(); Demo.load(); D.meta = { seeded: nowIso() }; Store.save();
+    S.form = null; S.ui.expanded = S.ui.emp = null; renderForm(); TestEnv.bar(); render(true); toast("رجعت البيانات التجريبية من جديد ✓");
+  },
 });
 
 /* ==================== 9. BOOT ==================== */
@@ -5862,6 +5894,7 @@ const brandSvg = size => `<svg viewBox="0 0 100 100" width="${size}" height="${s
   // empty the trash of requests deleted more than TRASH_DAYS ago
   Model.trash().forEach(t => { if (daysSince(t.deletedAt) > TRASH_DAYS) { delete D.tasks[t.id]; Store.save(); } });
   Recur.run();
+  if (ENV_TEST) TestEnv.start();
   render(true);
   await Sync.init();
   setInterval(() => { Recur.run(); render(); }, 60 * 60e3);   // day changes: cycles come due, held requests start   // day changes: held requests start, dues pass
